@@ -10,20 +10,28 @@ const Loading = ({ percent }: { percent: number }) => {
   const [isLoaded, setIsLoaded] = useState(false);
   const [clicked, setClicked] = useState(false);
 
-  if (percent >= 100) {
-    setTimeout(() => {
+  useEffect(() => {
+    if (percent < 100) return;
+    let innerTimeout: ReturnType<typeof setTimeout> | undefined;
+    const outerTimeout = setTimeout(() => {
       setLoaded(true);
-      setTimeout(() => {
+      innerTimeout = setTimeout(() => {
         setIsLoaded(true);
       }, 1000);
     }, 600);
-  }
+    return () => {
+      clearTimeout(outerTimeout);
+      if (innerTimeout) clearTimeout(innerTimeout);
+    };
+  }, [percent]);
 
   useEffect(() => {
+    let active = true;
+    let finishTimeout: ReturnType<typeof setTimeout> | undefined;
     import("./utils/initialFX").then((module) => {
-      if (isLoaded) {
+      if (active && isLoaded) {
         setClicked(true);
-        setTimeout(() => {
+        finishTimeout = setTimeout(() => {
           if (module.initialFX) {
             module.initialFX();
           }
@@ -31,7 +39,11 @@ const Loading = ({ percent }: { percent: number }) => {
         }, 900);
       }
     });
-  }, [isLoaded]);
+    return () => {
+      active = false;
+      if (finishTimeout) clearTimeout(finishTimeout);
+    };
+  }, [isLoaded, setIsLoading]);
 
   function handleMouseMove(e: React.MouseEvent<HTMLElement>) {
     const { currentTarget: target } = e;
@@ -46,7 +58,7 @@ const Loading = ({ percent }: { percent: number }) => {
     <>
       <div className="loading-header">
         <a href="/#" className="loader-title" data-cursor="disable">
-          Logo
+          Satyam
         </a>
         <div className={`loaderGame ${clicked && "loader-out"}`}>
           <div className="loaderGame-container">
@@ -62,8 +74,10 @@ const Loading = ({ percent }: { percent: number }) => {
       <div className="loading-screen">
         <div className="loading-marquee">
           <Marquee>
-            <span> A Creative Developer</span> <span>A Creative Designer</span>
-            <span> A Creative Developer</span> <span>A Creative Designer</span>
+            <span> A Creative Frontend Developer</span>{" "}
+            <span>A Creative Developer</span>
+            <span> A Creative Frontend Developer</span>{" "}
+            <span>A Creative Developer</span>
           </Marquee>
         </div>
         <div
@@ -97,7 +111,7 @@ export const setProgress = (setLoading: (value: number) => void) => {
 
   let interval = setInterval(() => {
     if (percent <= 50) {
-      let rand = Math.round(Math.random() * 5);
+      const rand = Math.round(Math.random() * 5);
       percent = percent + rand;
       setLoading(percent);
     } else {
@@ -111,6 +125,10 @@ export const setProgress = (setLoading: (value: number) => void) => {
       }, 2000);
     }
   }, 100);
+
+  function stop() {
+    clearInterval(interval);
+  }
 
   function clear() {
     clearInterval(interval);
@@ -131,5 +149,5 @@ export const setProgress = (setLoading: (value: number) => void) => {
       }, 2);
     });
   }
-  return { loaded, percent, clear };
+  return { loaded, percent, clear, stop };
 };

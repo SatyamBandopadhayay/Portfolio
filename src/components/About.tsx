@@ -6,9 +6,10 @@ const About = () => {
       <div className="about-me">
         <h3 className="title">About Me</h3>
         <p className="para">
-          Lorem ipsum dolor sit amet consectetur adipisicing elit. Hic quis
-          dolores numquam iusto Ratione earum ducimus autem id iure pariatur
-          dolorum quae maiores.
+          
+          I’m Satyam, a B.Tech student at Abacus Institute of Engineering and Management with a deep curiosity for software development and modern web technologies. 
+
+My journey began with a fascination for how things work behind the screen, leading me to master the core building blocks of the web—HTML, CSS, and JavaScript—alongside programming fundamentals in C and C++. Right now, I’m actively exploring full-stack development, building hands-on projects, and sharpening my problem-solving skills through hackathons and continuous learning.
         </p>
       </div>
     </div>

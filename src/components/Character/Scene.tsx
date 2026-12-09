@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import setCharacter from "./utils/character";
 import setLighting from "./utils/lighting";
@@ -12,138 +12,209 @@ import {
 } from "./utils/mouseUtils";
 import setAnimations from "./utils/animationUtils";
 import { setProgress } from "../Loading";
+import { cleanupCharTimeline } from "../utils/GsapScroll";
 
 const Scene = () => {
   const canvasDiv = useRef<HTMLDivElement | null>(null);
   const hoverDivRef = useRef<HTMLDivElement>(null);
-  const sceneRef = useRef(new THREE.Scene());
   const { setLoading } = useLoading();
 
-  const [character, setChar] = useState<THREE.Object3D | null>(null);
   useEffect(() => {
-    if (canvasDiv.current) {
-      let rect = canvasDiv.current.getBoundingClientRect();
-      let container = { width: rect.width, height: rect.height };
-      const aspect = container.width / container.height;
-      const scene = sceneRef.current;
+    const containerEl = canvasDiv.current;
+    if (!containerEl) return;
 
-      const renderer = new THREE.WebGLRenderer({
-        alpha: true,
-        antialias: true,
-      });
-      renderer.setSize(container.width, container.height);
-      renderer.setPixelRatio(window.devicePixelRatio);
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1;
-      canvasDiv.current.appendChild(renderer.domElement);
+    let isDisposed = false;
+    let animationFrameId = 0;
+    let introTimer: ReturnType<typeof setTimeout> | undefined;
+    let debounce: ReturnType<typeof setTimeout> | undefined;
+    let loadedCharacter: THREE.Object3D | null = null;
+    let hoverCleanup: (() => void) | undefined;
+    let animationsDispose: (() => void) | undefined;
+    let touchTarget: HTMLElement | null = null;
 
-      const camera = new THREE.PerspectiveCamera(14.5, aspect, 0.1, 1000);
-      camera.position.z = 10;
-      camera.position.set(0, 13.1, 24.7);
-      camera.zoom = 1.1;
-      camera.updateProjectionMatrix();
+    const rect = containerEl.getBoundingClientRect();
+    const width = rect.width || window.innerWidth;
+    const height = rect.height || window.innerHeight || 1;
+    const aspect = width / height;
+    const scene = new THREE.Scene();
 
-      let headBone: THREE.Object3D | null = null;
-      let screenLight: any | null = null;
-      let mixer: THREE.AnimationMixer;
+    const renderer = new THREE.WebGLRenderer({
+      alpha: true,
+      antialias: true,
+    });
+    renderer.setSize(width, height);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1;
+    containerEl.appendChild(renderer.domElement);
 
-      const clock = new THREE.Clock();
+    const camera = new THREE.PerspectiveCamera(14.5, aspect, 0.1, 1000);
+    camera.position.z = 10;
+    camera.position.set(0, 13.1, 24.7);
+    camera.zoom = 1.1;
+    camera.updateProjectionMatrix();
 
-      const light = setLighting(scene);
-      let progress = setProgress((value) => setLoading(value));
-      const { loadCharacter } = setCharacter(renderer, scene, camera);
+    let headBone: THREE.Object3D | null = null;
+    let screenLight: THREE.Object3D | null = null;
+    let mixer: THREE.AnimationMixer | null = null;
 
-      loadCharacter().then((gltf) => {
-        if (gltf) {
-          const animations = setAnimations(gltf);
-          hoverDivRef.current && animations.hover(gltf, hoverDivRef.current);
-          mixer = animations.mixer;
-          let character = gltf.scene;
-          setChar(character);
-          scene.add(character);
-          headBone = character.getObjectByName("spine006") || null;
-          screenLight = character.getObjectByName("screenlight") || null;
-          progress.loaded().then(() => {
-            setTimeout(() => {
-              light.turnOnLights();
-              animations.startIntro();
-            }, 2500);
-          });
-          window.addEventListener("resize", () =>
-            handleResize(renderer, camera, canvasDiv, character)
-          );
-        }
-      });
+    const clock = new THREE.Clock();
 
-      let mouse = { x: 0, y: 0 },
-        interpolation = { x: 0.1, y: 0.2 };
+    const light = setLighting(scene);
+    const progress = setProgress((value) => setLoading(value));
+    const { loadCharacter } = setCharacter(renderer, scene, camera);
 
-      const onMouseMove = (event: MouseEvent) => {
-        handleMouseMove(event, (x, y) => (mouse = { x, y }));
-      };
-      let debounce: number | undefined;
-      const onTouchStart = (event: TouchEvent) => {
-        const element = event.target as HTMLElement;
-        debounce = setTimeout(() => {
-          element?.addEventListener("touchmove", (e: TouchEvent) =>
-            handleTouchMove(e, (x, y) => (mouse = { x, y }))
-          );
-        }, 200);
-      };
-
-      const onTouchEnd = () => {
-        handleTouchEnd((x, y, interpolationX, interpolationY) => {
-          mouse = { x, y };
-          interpolation = { x: interpolationX, y: interpolationY };
-        });
-      };
-
-      document.addEventListener("mousemove", (event) => {
-        onMouseMove(event);
-      });
-      const landingDiv = document.getElementById("landingDiv");
-      if (landingDiv) {
-        landingDiv.addEventListener("touchstart", onTouchStart);
-        landingDiv.addEventListener("touchend", onTouchEnd);
+    const onResize = () => {
+      if (!isDisposed && loadedCharacter) {
+        handleResize(renderer, camera, canvasDiv, loadedCharacter);
       }
-      const animate = () => {
-        requestAnimationFrame(animate);
-        if (headBone) {
-          handleHeadRotation(
-            headBone,
-            mouse.x,
-            mouse.y,
-            interpolation.x,
-            interpolation.y,
-            THREE.MathUtils.lerp
-          );
-          light.setPointLight(screenLight);
+    };
+
+    loadCharacter(() => isDisposed)
+      .then((gltf) => {
+        if (isDisposed || !gltf) return;
+        const animations = setAnimations(gltf);
+        animationsDispose = animations.dispose;
+        if (hoverDivRef.current) {
+          hoverCleanup = animations.hover(gltf, hoverDivRef.current);
         }
-        const delta = clock.getDelta();
-        if (mixer) {
-          mixer.update(delta);
+        mixer = animations.mixer;
+        const char = gltf.scene;
+        loadedCharacter = char;
+        scene.add(char);
+        headBone = char.getObjectByName("spine006") || null;
+        screenLight = char.getObjectByName("screenlight") || null;
+        window.addEventListener("resize", onResize);
+        progress.loaded().then(() => {
+          if (isDisposed) return;
+          introTimer = setTimeout(() => {
+            if (isDisposed) return;
+            light.turnOnLights();
+            animations.startIntro();
+          }, 2500);
+        });
+      })
+      .catch((err) => {
+        if (!isDisposed) {
+          console.error("Failed to initialize 3D character:", err);
         }
-        renderer.render(scene, camera);
-      };
-      animate();
-      return () => {
+      });
+
+    let mouse = { x: 0, y: 0 };
+    let interpolation = { x: 0.1, y: 0.2 };
+
+    const onMouseMove = (event: MouseEvent) => {
+      handleMouseMove(event, (x, y) => (mouse = { x, y }));
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      handleTouchMove(e, (x, y) => (mouse = { x, y }));
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      const element = event.target as HTMLElement | null;
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(() => {
+        if (isDisposed || !element) return;
+        if (touchTarget && touchTarget !== element) {
+          touchTarget.removeEventListener("touchmove", onTouchMove);
+        }
+        touchTarget = element;
+        element.addEventListener("touchmove", onTouchMove);
+      }, 200);
+    };
+
+    const onTouchEnd = () => {
+      if (debounce) {
         clearTimeout(debounce);
-        scene.clear();
-        renderer.dispose();
-        window.removeEventListener("resize", () =>
-          handleResize(renderer, camera, canvasDiv, character!)
-        );
-        if (canvasDiv.current) {
-          canvasDiv.current.removeChild(renderer.domElement);
-        }
-        if (landingDiv) {
-          document.removeEventListener("mousemove", onMouseMove);
-          landingDiv.removeEventListener("touchstart", onTouchStart);
-          landingDiv.removeEventListener("touchend", onTouchEnd);
-        }
-      };
+        debounce = undefined;
+      }
+      if (touchTarget) {
+        touchTarget.removeEventListener("touchmove", onTouchMove);
+        touchTarget = null;
+      }
+      handleTouchEnd((x, y, interpolationX, interpolationY) => {
+        mouse = { x, y };
+        interpolation = { x: interpolationX, y: interpolationY };
+      });
+    };
+
+    let isVisible = true;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        isVisible = entries[0]?.isIntersecting ?? true;
+      },
+      { threshold: 0 }
+    );
+    observer.observe(containerEl);
+
+    document.addEventListener("mousemove", onMouseMove, { passive: true });
+    const landingDiv = document.getElementById("landingDiv");
+    if (landingDiv) {
+      landingDiv.addEventListener("touchstart", onTouchStart, { passive: true });
+      landingDiv.addEventListener("touchend", onTouchEnd);
     }
-  }, []);
+
+    const animate = () => {
+      if (isDisposed) return;
+      animationFrameId = requestAnimationFrame(animate);
+      const delta = Math.min(clock.getDelta(), 0.1);
+      if (!isVisible || document.hidden) return;
+      if (headBone) {
+        handleHeadRotation(
+          headBone,
+          mouse.x,
+          mouse.y,
+          interpolation.x,
+          interpolation.y,
+          THREE.MathUtils.lerp
+        );
+        light.setPointLight(screenLight);
+      }
+      if (mixer) {
+        mixer.update(delta);
+      }
+      renderer.render(scene, camera);
+    };
+    animate();
+
+    return () => {
+      isDisposed = true;
+      cancelAnimationFrame(animationFrameId);
+      observer.disconnect();
+      progress.stop();
+      if (introTimer) clearTimeout(introTimer);
+      if (debounce) clearTimeout(debounce);
+      hoverCleanup?.();
+      animationsDispose?.();
+      cleanupCharTimeline();
+      light.dispose();
+      window.removeEventListener("resize", onResize);
+      document.removeEventListener("mousemove", onMouseMove);
+      if (touchTarget) {
+        touchTarget.removeEventListener("touchmove", onTouchMove);
+        touchTarget = null;
+      }
+      if (landingDiv) {
+        landingDiv.removeEventListener("touchstart", onTouchStart);
+        landingDiv.removeEventListener("touchend", onTouchEnd);
+      }
+      scene.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.geometry?.dispose();
+          const materials = Array.isArray(child.material)
+            ? child.material
+            : [child.material];
+          materials.forEach((mat) => mat?.dispose());
+        }
+      });
+      scene.clear();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === containerEl) {
+        containerEl.removeChild(renderer.domElement);
+      }
+    };
+  }, [setLoading]);
 
   return (
     <>
