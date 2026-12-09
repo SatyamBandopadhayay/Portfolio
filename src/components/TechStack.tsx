@@ -182,9 +182,9 @@ const TechStack = () => {
           map: texture,
           emissive: "#ffffff",
           emissiveMap: texture,
-          emissiveIntensity: 0.3,
-          metalness: 0.5,
-          roughness: 1,
+          emissiveIntensity: 0.6,
+          metalness: 0.1,
+          roughness: 0.4,
           clearcoat: 0.1,
         })
     );
@@ -203,7 +203,7 @@ const TechStack = () => {
         onCreated={(state) => (state.gl.toneMappingExposure = 1.5)}
         className="tech-canvas"
       >
-        <ambientLight intensity={1} />
+        <ambientLight intensity={1.5} />
         <spotLight
           position={[20, 20, 25]}
           penumbra={1}
@@ -229,9 +229,7 @@ const TechStack = () => {
           environmentIntensity={0.5}
           environmentRotation={[0, 4, 2]}
         />
-        <EffectComposer enableNormalPass={false}>
-          <N8AO halfRes aoSamples={8} color="#0f002c" aoRadius={2} intensity={1.15} />
-        </EffectComposer>
+        
       </Canvas>
     </div>
   );
